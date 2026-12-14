@@ -1,0 +1,8 @@
+[package]
+name = "pokemon-yellow-native"
+version = "0.1.19"
+edition = "2021"
+build = false
+
+[lib]
+path = "src/lib.rs"

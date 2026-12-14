@@ -1,0 +1,28 @@
+format_version = 1
+id = "com.gamepkg.pokemon-yellow"
+version = "0.1.19"
+title = "Pokemon Yellow - Rust port (native services)"
+description = "Dependency-free Rust port of gen1recomp's Yellow engine on GamePKG native services. Select your own clean Pokemon Yellow (UE) ROM; no ROM or extracted assets are included."
+author = "Pokemon Yellow GamePKG port contributors"
+homepage = "https://github.com/bryanthaboi/gen1recomp"
+genres = ["Role-playing", "Adventure"]
+requires_rom = true
+native_services = true
+lockfile_sha256 = "c351fa443c0f2cccd00e6bdfdee3d9c9d8d81c3902c8462251f183d0e9c1dff2"
+shader_profile = "slang"
+update_url = "https://github.com/centrexity/GamePKG_Ports/releases/latest/download/pokemon-yellow.gamepkg"
+
+[[roms]]
+id = "yellow"
+title = "Pokemon Yellow Version (UE) ROM"
+
+[limits]
+recommended_memory_bytes = 268435456
+hard_memory_bytes = 536870912
+hard_save_bytes = 33554432
+
+[permissions]
+input = true
+audio = true
+save = true
+network = false
