@@ -16,6 +16,22 @@ fn load_yellow_rom() -> Option<Vec<u8>> {
 }
 
 #[test]
+fn cgb_hardware_color_correction_matches_cgb001_curve() {
+    // Pure white (31,31,31) -> (255,255,255)
+    assert_eq!(ppu::cgb_rgb555_to_rgba(0xFF, 0x7F), 0xFFFFFFFF);
+    // Pure black (0,0,0) -> (0,0,0)
+    assert_eq!(ppu::cgb_rgb555_to_rgba(0x00, 0x00), 0x000000FF);
+    // Pikachu yellow (31,31,0 = 0x03FF) -> warm golden (255,213,0) on CGB-001
+    assert_eq!(ppu::cgb_rgb555_to_rgba(0xFF, 0x03), 0xFFD500FF);
+    // Pikachu red cheeks (31,0,0 = 0x001F) -> vibrant crimson (255,0,0)
+    assert_eq!(ppu::cgb_rgb555_to_rgba(0x1F, 0x00), 0xFF0000FF);
+    // Pallet Town color 1 (23,17,31 = 0x7E37) -> soft pastel (225,195,255)
+    assert_eq!(ppu::cgb_rgb555_to_rgba(0x37, 0x7E), 0xE1C3FFFF);
+    // HP bar emerald green (0,31,0 = 0x03E0) -> (0,213,0)
+    assert_eq!(ppu::cgb_rgb555_to_rgba(0xE0, 0x03), 0x00D500FF);
+}
+
+#[test]
 fn sha1_matches_official_yellow_vector() {
     // Standard FIPS 180-4 SHA-1 test vector ("abc")
     let d = sha1::digest(b"abc");

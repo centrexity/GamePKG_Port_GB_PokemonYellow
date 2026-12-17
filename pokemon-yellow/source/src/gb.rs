@@ -57,14 +57,17 @@ pub struct Gb {
     pub rom: Vec<u8>,
     pub rom_bank_lo: u8,
     pub rom_bank_hi: u8,
+    pub rom_bank_off: usize,
     pub ram_enable: bool,
     pub ram_bank: u8,
+    pub sram_bank_off: usize,
     pub sram: Vec<u8>,
     pub sram_dirty: bool,
 
     // Memory
     pub wram: Vec<u8>,
     pub svbk: u8,
+    pub wram_bank_off: usize,
     pub hram: [u8; 127],
 
     // Hardware subsystems
@@ -142,12 +145,15 @@ impl Gb {
             rom: rom_bytes,
             rom_bank_lo: 1,
             rom_bank_hi: 0,
+            rom_bank_off: 0x4000,
             ram_enable: false,
             ram_bank: 0,
+            sram_bank_off: 0,
             sram,
             sram_dirty: false,
             wram,
             svbk: 1,
+            wram_bank_off: 4096,
             hram: [0u8; 127],
             ppu: crate::ppu::Ppu::new(cgb_mode),
             apu: crate::apu::Apu::new(),
@@ -381,7 +387,15 @@ impl Gb {
     }
 
     pub fn read8_raw(&mut self, addr: u16) -> u8 {
-        if addr < 0x4000 {
+        if addr >= 0xC000 && addr < 0xE000 {
+            if addr < 0xD000 {
+                self.wram[(addr - 0xC000) as usize]
+            } else {
+                self.wram[self.wram_bank_off + ((addr - 0xD000) as usize)]
+            }
+        } else if addr >= 0xFF80 && addr < 0xFFFF {
+            self.hram[(addr - 0xFF80) as usize]
+        } else if addr < 0x4000 {
             let idx = addr as usize;
             if idx < self.rom.len() {
                 self.rom[idx]
@@ -389,8 +403,7 @@ impl Gb {
                 0xFF
             }
         } else if addr < 0x8000 {
-            let bank = self.effective_rom_bank() as usize;
-            let idx = bank * 0x4000 + ((addr - 0x4000) as usize);
+            let idx = self.rom_bank_off + ((addr - 0x4000) as usize);
             if idx < self.rom.len() {
                 self.rom[idx]
             } else {
@@ -400,22 +413,10 @@ impl Gb {
             self.ppu.read_vram(addr)
         } else if addr < 0xC000 {
             if self.ram_enable {
-                let bank = (self.ram_bank & 3) as usize;
-                let idx = bank * 8192 + ((addr - 0xA000) as usize);
-                self.sram[idx]
+                self.sram[self.sram_bank_off + ((addr - 0xA000) as usize)]
             } else {
                 0xFF
             }
-        } else if addr < 0xD000 {
-            self.wram[(addr - 0xC000) as usize]
-        } else if addr < 0xE000 {
-            let bank = if self.cgb_mode {
-                let b = self.svbk & 7;
-                if b == 0 { 1usize } else { b as usize }
-            } else {
-                1usize
-            };
-            self.wram[bank * 4096 + ((addr - 0xD000) as usize)]
         } else if addr < 0xFE00 {
             // Echo RAM
             let echo = addr - 0x2000;
@@ -427,8 +428,6 @@ impl Gb {
         } else if addr < 0xFF80 {
             self.sync_hardware();
             self.read_io(addr)
-        } else if addr < 0xFFFF {
-            self.hram[(addr - 0xFF80) as usize]
         } else {
             self.ie
         }
@@ -439,49 +438,43 @@ impl Gb {
         if self.cycles >= self.next_event {
             self.sync_hardware();
         }
-        if addr < 0x2000 {
+        if addr >= 0xC000 && addr < 0xE000 {
+            if addr < 0xD000 {
+                self.wram[(addr - 0xC000) as usize] = val;
+            } else {
+                self.wram[self.wram_bank_off + ((addr - 0xD000) as usize)] = val;
+            }
+        } else if addr >= 0xFF80 && addr < 0xFFFF {
+            self.hram[(addr - 0xFF80) as usize] = val;
+        } else if addr < 0x2000 {
             self.ram_enable = (val & 0x0F) == 0x0A;
         } else if addr < 0x3000 {
             self.rom_bank_lo = val;
+            self.rom_bank_off = (self.effective_rom_bank() as usize) * 0x4000;
         } else if addr < 0x4000 {
             self.rom_bank_hi = val & 1;
+            self.rom_bank_off = (self.effective_rom_bank() as usize) * 0x4000;
         } else if addr < 0x6000 {
             self.ram_bank = val & 0x0F;
+            self.sram_bank_off = ((self.ram_bank & 3) as usize) * 8192;
         } else if addr < 0x8000 {
             // MBC5 ignores $6000..$7FFF writes
         } else if addr < 0xA000 {
             self.ppu.write_vram(addr, val);
         } else if addr < 0xC000 {
             if self.ram_enable {
-                let bank = (self.ram_bank & 3) as usize;
-                let idx = bank * 8192 + ((addr - 0xA000) as usize);
+                let idx = self.sram_bank_off + ((addr - 0xA000) as usize);
                 if self.sram[idx] != val {
                     self.sram[idx] = val;
                     self.sram_dirty = true;
                 }
             }
-        } else if addr < 0xD000 {
-            self.wram[(addr - 0xC000) as usize] = val;
-        } else if addr < 0xE000 {
-            let bank = if self.cgb_mode {
-                let b = self.svbk & 7;
-                if b == 0 { 1usize } else { b as usize }
-            } else {
-                1usize
-            };
-            self.wram[bank * 4096 + ((addr - 0xD000) as usize)] = val;
         } else if addr < 0xFE00 {
             let echo = addr - 0x2000;
             if echo < 0xD000 {
                 self.wram[(echo - 0xC000) as usize] = val;
             } else {
-                let bank = if self.cgb_mode {
-                    let b = self.svbk & 7;
-                    if b == 0 { 1usize } else { b as usize }
-                } else {
-                    1usize
-                };
-                self.wram[bank * 4096 + ((echo - 0xD000) as usize)] = val;
+                self.wram[self.wram_bank_off + ((echo - 0xD000) as usize)] = val;
             }
         } else if addr < 0xFEA0 {
             self.ppu.write_oam(addr, val);
@@ -491,8 +484,6 @@ impl Gb {
             self.sync_hardware();
             self.write_io(addr, val);
             self.recompute_next_event();
-        } else if addr < 0xFFFF {
-            self.hram[(addr - 0xFF80) as usize] = val;
         } else {
             self.ie = val;
         }
@@ -627,6 +618,8 @@ impl Gb {
             0xFF70 => {
                 if self.cgb_mode {
                     self.svbk = val & 7;
+                    let b = if self.svbk == 0 { 1usize } else { self.svbk as usize };
+                    self.wram_bank_off = b * 4096;
                 }
             }
             _ => {}

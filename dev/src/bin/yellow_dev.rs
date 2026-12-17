@@ -195,7 +195,9 @@ fn main() {
             rival_battle_frames = 0;
         }
         let mut dump_name: Option<&str> = None;
-        if cur_map2 == 0x00 && !dumped_pallet && f > 5000 && x >= 6 {
+        if f == 920 {
+            dump_name = Some("title_screen.ppm");
+        } else if cur_map2 == 0x00 && !dumped_pallet && f > 5000 && x >= 6 {
             dumped_pallet = true;
             dump_name = Some("pallet_town.ppm");
         } else if cur_map2 == 0x00 && wild_battle_frames == 280 && !dumped_wild_battle {
@@ -250,4 +252,23 @@ fn main() {
         saw_party_pikachu,
         dumped_rival_battle
     );
+
+    // Benchmark SIMD framebuffer scaler at 1x, 2x, 3x, 4x (1000 frames each)
+    let mut scale_buf = Vec::new();
+    for scale in 1..=4u32 {
+        let ts = Instant::now();
+        for _ in 0..1000 {
+            video::scale_frame_rgba(&g.ppu.front_frame, scale, &mut scale_buf);
+        }
+        let sms = ts.elapsed().as_secs_f64() * 1000.0;
+        let (w, h) = video::internal_dims(scale);
+        println!(
+            "SIMD scale {}x ({}x{}): {:.3} ms/frame ({:.0} FPS)",
+            scale,
+            w,
+            h,
+            sms / 1000.0,
+            1_000_000.0 / sms
+        );
+    }
 }

@@ -41,9 +41,15 @@ fn store_u32x8_rgba(dst: &mut [u8], off: usize, px: [u32; 8]) {
     // Route through GamePKG compile-time SIMD (AVX2 / SSE2 / NEON / scalar)
     let alpha_mask = [0x000000FFu32; 8];
     let packed = gamepkg::simd_u32x8_or(px, alpha_mask);
+    let out = &mut dst[off..off + 32];
     let mut lane = 0usize;
     while lane < 8 {
-        write_word_rgba(dst, off + lane * 4, packed[lane]);
+        let bytes = u32::to_be_bytes(packed[lane]);
+        let o = lane * 4;
+        out[o] = bytes[0];
+        out[o + 1] = bytes[1];
+        out[o + 2] = bytes[2];
+        out[o + 3] = bytes[3];
         lane += 1;
     }
 }
@@ -109,13 +115,9 @@ pub fn scale_frame_rgba(src: &[u32], scale: u32, dst: &mut Vec<u8>) {
                 store_u32x8_rgba(dst, dst_row0 + x * 8, expanded);
                 x += 4;
             }
-            // Duplicate scanline into row y*2 + 1
+            // Duplicate scanline into row y*2 + 1 via vectorized memcpy
             let dst_row1 = dst_row0 + row_bytes;
-            let mut bi = 0usize;
-            while bi < row_bytes {
-                dst[dst_row1 + bi] = dst[dst_row0 + bi];
-                bi += 1;
-            }
+            dst.copy_within(dst_row0..dst_row0 + row_bytes, dst_row1);
             y += 1;
         }
         return;
@@ -134,17 +136,9 @@ pub fn scale_frame_rgba(src: &[u32], scale: u32, dst: &mut Vec<u8>) {
                 store_u32x8_rgba(dst, dst_row0 + x * 16, expanded);
                 x += 2;
             }
-            // Duplicate into 3 following scanlines
-            let mut dup = 1usize;
-            while dup < 4 {
-                let dst_dup = dst_row0 + dup * row_bytes;
-                let mut bi = 0usize;
-                while bi < row_bytes {
-                    dst[dst_dup + bi] = dst[dst_row0 + bi];
-                    bi += 1;
-                }
-                dup += 1;
-            }
+            // Duplicate into 3 following scanlines via vectorized memcpy
+            dst.copy_within(dst_row0..dst_row0 + row_bytes, dst_row0 + row_bytes);
+            dst.copy_within(dst_row0..dst_row0 + row_bytes * 2, dst_row0 + row_bytes * 2);
             y += 1;
         }
         return;
@@ -180,16 +174,8 @@ pub fn scale_frame_rgba(src: &[u32], scale: u32, dst: &mut Vec<u8>) {
             }
             x += 8;
         }
-        let mut dup = 1usize;
-        while dup < 3 {
-            let dst_dup = dst_row0 + dup * row_bytes;
-            let mut bi = 0usize;
-            while bi < row_bytes {
-                dst[dst_dup + bi] = dst[dst_row0 + bi];
-                bi += 1;
-            }
-            dup += 1;
-        }
+        dst.copy_within(dst_row0..dst_row0 + row_bytes, dst_row0 + row_bytes);
+        dst.copy_within(dst_row0..dst_row0 + row_bytes, dst_row0 + row_bytes * 2);
         y += 1;
     }
 }

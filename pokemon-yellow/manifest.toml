@@ -1,6 +1,6 @@
 format_version = 1
 id = "com.gamepkg.pokemon-yellow"
-version = "0.2.0"
+version = "0.2.1"
 title = "Pokemon Yellow"
 description = "100% Rust statically compiled Game Boy Color port of Pokemon Yellow Version (UE) [C][!] on GamePKG native services. Select your own clean Pokemon Yellow (UE) ROM; no ROM or extracted assets are included."
 author = "Nintendo / Game Freak / Creatures; GamePKG port contributors"

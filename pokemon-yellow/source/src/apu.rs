@@ -6,7 +6,30 @@ use crate::gamepkg;
 
 pub const CPU_HZ: u64 = 4_194_304;
 pub const SAMPLE_RATE: u64 = 48_000;
+// Reduced by exact GCD(4_194_304, 48_000) = 128 so sample step uses fast 32-bit math!
+const CPU_HZ_DIV: u32 = 32_768;
+const SAMPLE_RATE_DIV: u32 = 375;
 const FRAME_SEQ_PERIOD: u32 = 8192; // 512 Hz
+
+// Precomputed 4-bit DAC lookup (`(v / 7.5) - 1.0`) — eliminates per-sample float division.
+const DAC_LUT: [f32; 16] = [
+    -1.0,
+    -0.8666667,
+    -0.73333335,
+    -0.6,
+    -0.46666667,
+    -0.33333334,
+    -0.2,
+    -0.06666667,
+    0.06666667,
+    0.2,
+    0.33333334,
+    0.46666667,
+    0.6,
+    0.73333335,
+    0.8666667,
+    1.0,
+];
 
 // Duty waveforms for channels 1 & 2 (8 steps each)
 const DUTY_TABLE: [[u8; 8]; 4] = [
@@ -95,11 +118,14 @@ pub struct Apu {
     pub ch4_timer: u32,
     pub ch4_lfsr: u16,
 
-    // Box-averaged T-cycle resampler to 48 kHz
-    pub sample_accum_num: u64,
+    // Box-averaged T-cycle resampler to 48 kHz (reduced exact ratio 375 / 32768)
+    pub sample_accum_num: u32,
     pub accum_l: f32,
     pub accum_r: f32,
     pub accum_cycles: u32,
+    pub cached_sl: f32,
+    pub cached_sr: f32,
+    pub mix_dirty: bool,
 
     // High-pass capacitor DC filter state
     pub cap_l: f32,
@@ -192,6 +218,9 @@ impl Apu {
             accum_l: 0.0,
             accum_r: 0.0,
             accum_cycles: 0,
+            cached_sl: 0.0,
+            cached_sr: 0.0,
+            mix_dirty: true,
             cap_l: 0.0,
             cap_r: 0.0,
             raw_l,
@@ -269,6 +298,7 @@ impl Apu {
     }
 
     pub fn write_reg(&mut self, addr: u16, val: u8) {
+        self.mix_dirty = true;
         if addr >= 0xFF30 && addr <= 0xFF3F {
             self.wave_ram[(addr - 0xFF30) as usize] = val;
             return;
@@ -576,33 +606,36 @@ impl Apu {
         }
         let c1 = if self.ch1_enabled && self.ch1_dac {
             let bit = DUTY_TABLE[(self.ch1_duty & 3) as usize][(self.ch1_duty_pos & 7) as usize];
-            let dac = if bit != 0 { self.ch1_vol as f32 } else { 0.0 };
-            (dac / 7.5) - 1.0
+            let dac = if bit != 0 { (self.ch1_vol & 15) as usize } else { 0usize };
+            DAC_LUT[dac]
         } else {
             0.0
         };
         let c2 = if self.ch2_enabled && self.ch2_dac {
             let bit = DUTY_TABLE[(self.ch2_duty & 3) as usize][(self.ch2_duty_pos & 7) as usize];
-            let dac = if bit != 0 { self.ch2_vol as f32 } else { 0.0 };
-            (dac / 7.5) - 1.0
+            let dac = if bit != 0 { (self.ch2_vol & 15) as usize } else { 0usize };
+            DAC_LUT[dac]
         } else {
             0.0
         };
         let c3 = if self.ch3_enabled && self.ch3_dac {
             let shifted = match self.ch3_vol_code & 3 {
-                0 => 0u8,
-                1 => self.ch3_sample_buf,
-                2 => self.ch3_sample_buf >> 1,
-                _ => self.ch3_sample_buf >> 2,
+                0 => 0usize,
+                1 => (self.ch3_sample_buf & 15) as usize,
+                2 => ((self.ch3_sample_buf >> 1) & 15) as usize,
+                _ => ((self.ch3_sample_buf >> 2) & 15) as usize,
             };
-            ((shifted as f32) / 7.5) - 1.0
+            DAC_LUT[shifted]
         } else {
             0.0
         };
         let c4 = if self.ch4_enabled && self.ch4_dac {
-            let bit = if (self.ch4_lfsr & 1) == 0 { 1u8 } else { 0u8 };
-            let dac = if bit != 0 { self.ch4_vol as f32 } else { 0.0 };
-            (dac / 7.5) - 1.0
+            let dac = if (self.ch4_lfsr & 1) == 0 {
+                (self.ch4_vol & 15) as usize
+            } else {
+                0usize
+            };
+            DAC_LUT[dac]
         } else {
             0.0
         };
@@ -643,9 +676,9 @@ impl Apu {
             if self.ch4_enabled && self.ch4_timer < chunk {
                 chunk = self.ch4_timer;
             }
-            // Limit chunk to sample boundary so box-averaging is T-cycle exact
-            let rem_num = CPU_HZ - self.sample_accum_num;
-            let to_sample = ((rem_num + SAMPLE_RATE - 1) / SAMPLE_RATE) as u32;
+            // Fast 32-bit exact sample boundary calculation (reduced by GCD 128)
+            let rem_num = CPU_HZ_DIV - self.sample_accum_num;
+            let to_sample = (rem_num + (SAMPLE_RATE_DIV - 1)) / SAMPLE_RATE_DIV;
             if to_sample > 0 && to_sample < chunk {
                 chunk = to_sample;
             }
@@ -653,10 +686,15 @@ impl Apu {
                 chunk = 1;
             }
 
-            let (sl, sr) = self.current_stereo_sample();
+            if self.mix_dirty {
+                let (sl, sr) = self.current_stereo_sample();
+                self.cached_sl = sl;
+                self.cached_sr = sr;
+                self.mix_dirty = false;
+            }
             let cf = chunk as f32;
-            self.accum_l += sl * cf;
-            self.accum_r += sr * cf;
+            self.accum_l += self.cached_sl * cf;
+            self.accum_r += self.cached_sr * cf;
             self.accum_cycles += chunk;
 
             // Advance channel timers
@@ -664,6 +702,7 @@ impl Apu {
                 self.frame_seq_timer = FRAME_SEQ_PERIOD;
                 if self.enabled {
                     self.clock_frame_sequencer();
+                    self.mix_dirty = true;
                 }
             } else {
                 self.frame_seq_timer -= chunk;
@@ -674,6 +713,7 @@ impl Apu {
                     let p = (2048 - (self.ch1_freq as u32)) * 4;
                     self.ch1_timer = if p == 0 { 4 } else { p };
                     self.ch1_duty_pos = (self.ch1_duty_pos + 1) & 7;
+                    self.mix_dirty = true;
                 } else {
                     self.ch1_timer -= chunk;
                 }
@@ -684,6 +724,7 @@ impl Apu {
                     let p = (2048 - (self.ch2_freq as u32)) * 4;
                     self.ch2_timer = if p == 0 { 4 } else { p };
                     self.ch2_duty_pos = (self.ch2_duty_pos + 1) & 7;
+                    self.mix_dirty = true;
                 } else {
                     self.ch2_timer -= chunk;
                 }
@@ -700,6 +741,7 @@ impl Apu {
                     } else {
                         byte & 0x0F
                     };
+                    self.mix_dirty = true;
                 } else {
                     self.ch3_timer -= chunk;
                 }
@@ -715,15 +757,16 @@ impl Apu {
                     if self.ch4_width_7 {
                         self.ch4_lfsr = (self.ch4_lfsr & !(1 << 6)) | (xor_bit << 6);
                     }
+                    self.mix_dirty = true;
                 } else {
                     self.ch4_timer -= chunk;
                 }
             }
 
-            // Emit 48 kHz sample when accumulator reaches CPU_HZ
-            self.sample_accum_num += (chunk as u64) * SAMPLE_RATE;
-            while self.sample_accum_num >= CPU_HZ {
-                self.sample_accum_num -= CPU_HZ;
+            // Emit 48 kHz sample when accumulator reaches CPU_HZ_DIV
+            self.sample_accum_num += chunk * SAMPLE_RATE_DIV;
+            while self.sample_accum_num >= CPU_HZ_DIV {
+                self.sample_accum_num -= CPU_HZ_DIV;
                 let inv = if self.accum_cycles > 0 {
                     1.0 / (self.accum_cycles as f32)
                 } else {

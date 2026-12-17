@@ -26,10 +26,53 @@ const DMG_SHADES: [u32; 4] = [
     0x181818FF, // Black
 ];
 
+// Hardware-measured Game Boy Color (CGB-001) LCD transfer curve (SameBoy MODERN_BALANCED).
+const CGB_CURVE: [u8; 32] = [
+    0, 6, 12, 20, 28, 36, 45, 56, 66, 76, 88, 100, 113, 125, 137, 149,
+    161, 172, 182, 192, 202, 210, 218, 225, 232, 238, 243, 247, 250, 252, 254, 255,
+];
+
+// Precomputed CGB-001 green/blue primary cross-coupling table (`[g5 * 32 + b5]`, gamma 1.6).
+// Pure integer O(1) lookup: zero libm/powf imports, exact hardware-calibrated GBC LCD colors.
+const CGB_GREEN_MIX: &[u8; 1024] = b"\
+\x00\x03\x05\x08\x0C\x0F\x13\x18\x1C\x20\x25\x2A\x30\x35\x3A\x3F\x44\x48\x4D\x51\x55\x58\x5C\x5F\x62\x64\x66\x68\x69\x6A\x6B\x6B\
+\x05\x06\x08\x0B\x0E\x11\x14\x19\x1D\x21\x26\x2B\x30\x35\x3A\x3F\x44\x49\x4D\x51\x56\x59\x5C\x5F\x62\x65\x67\x68\x6A\x6A\x6B\x6C\
+\x0A\x0B\x0C\x0E\x11\x14\x17\x1B\x1F\x23\x28\x2D\x32\x37\x3C\x41\x46\x4A\x4E\x53\x57\x5A\x5D\x60\x63\x66\x68\x69\x6B\x6B\x6C\x6D\
+\x11\x11\x12\x14\x16\x19\x1C\x1F\x23\x27\x2B\x30\x35\x3A\x3E\x43\x48\x4D\x51\x55\x59\x5C\x5F\x62\x65\x68\x6A\x6B\x6D\x6D\x6E\x6F\
+\x17\x18\x19\x1A\x1C\x1E\x21\x24\x28\x2B\x2F\x34\x39\x3D\x42\x46\x4B\x50\x54\x58\x5C\x5F\x62\x65\x68\x6A\x6C\x6E\x6F\x70\x71\x71\
+\x1E\x1E\x1F\x20\x22\x24\x26\x2A\x2D\x30\x34\x38\x3D\x41\x46\x4A\x4F\x53\x57\x5B\x5F\x62\x65\x68\x6B\x6D\x6F\x71\x72\x73\x73\x74\
+\x26\x26\x27\x28\x29\x2B\x2D\x30\x33\x36\x3A\x3D\x42\x46\x4A\x4F\x53\x57\x5B\x5F\x63\x66\x69\x6C\x6E\x71\x73\x74\x75\x76\x77\x77\
+\x2F\x2F\x30\x31\x32\x33\x35\x38\x3B\x3D\x41\x45\x49\x4D\x51\x55\x59\x5D\x61\x64\x68\x6B\x6E\x71\x73\x76\x78\x79\x7A\x7B\x7C\x7C\
+\x37\x37\x38\x39\x3A\x3B\x3D\x40\x42\x45\x48\x4B\x4F\x53\x57\x5B\x5F\x63\x66\x6A\x6D\x70\x73\x76\x78\x7B\x7D\x7E\x7F\x80\x81\x81\
+\x3F\x40\x40\x41\x42\x43\x45\x47\x4A\x4C\x4F\x52\x56\x5A\x5D\x61\x65\x69\x6C\x70\x73\x76\x79\x7B\x7E\x80\x82\x83\x84\x85\x86\x86\
+\x4A\x4A\x4A\x4B\x4C\x4D\x4F\x51\x53\x55\x58\x5B\x5F\x62\x66\x69\x6D\x70\x74\x77\x7A\x7D\x80\x82\x85\x87\x89\x8A\x8B\x8C\x8C\x8D\
+\x54\x54\x54\x55\x56\x57\x58\x5A\x5C\x5E\x61\x64\x67\x6B\x6E\x71\x75\x78\x7B\x7F\x82\x85\x87\x8A\x8C\x8E\x90\x91\x92\x93\x93\x94\
+\x5E\x5F\x5F\x60\x61\x62\x63\x65\x67\x69\x6B\x6E\x71\x74\x77\x7B\x7E\x81\x84\x87\x8A\x8D\x8F\x92\x94\x96\x98\x99\x9A\x9B\x9B\x9C\
+\x68\x69\x69\x6A\x6A\x6B\x6D\x6E\x70\x72\x74\x77\x7A\x7D\x80\x83\x87\x8A\x8D\x8F\x92\x95\x97\x9A\x9C\x9E\x9F\xA1\xA2\xA2\xA3\xA3\
+\x72\x73\x73\x74\x74\x75\x76\x78\x7A\x7C\x7E\x80\x83\x86\x89\x8C\x8F\x92\x95\x98\x9B\x9D\xA0\xA2\xA4\xA6\xA7\xA8\xA9\xAA\xAB\xAB\
+\x7C\x7D\x7D\x7E\x7E\x7F\x80\x82\x83\x85\x87\x8A\x8D\x8F\x92\x95\x98\x9B\x9E\xA0\xA3\xA5\xA8\xAA\xAC\xAE\xAF\xB0\xB1\xB2\xB3\xB3\
+\x87\x87\x87\x87\x88\x89\x8A\x8C\x8D\x8F\x91\x93\x96\x98\x9B\x9E\xA1\xA4\xA6\xA9\xAC\xAE\xB0\xB2\xB4\xB6\xB8\xB9\xBA\xBA\xBB\xBB\
+\x90\x90\x90\x91\x91\x92\x93\x95\x96\x98\x9A\x9C\x9F\xA1\xA4\xA6\xA9\xAC\xAF\xB1\xB4\xB6\xB8\xBA\xBC\xBE\xBF\xC0\xC1\xC2\xC2\xC3\
+\x98\x98\x98\x99\x9A\x9A\x9B\x9D\x9E\xA0\xA2\xA4\xA6\xA9\xAB\xAE\xB1\xB4\xB6\xB9\xBB\xBD\xBF\xC1\xC3\xC5\xC6\xC7\xC8\xC9\xC9\xCA\
+\xA0\xA1\xA1\xA1\xA2\xA3\xA4\xA5\xA6\xA8\xAA\xAC\xAE\xB1\xB3\xB6\xB9\xBB\xBE\xC0\xC3\xC5\xC7\xC9\xCA\xCC\xCD\xCF\xCF\xD0\xD1\xD1\
+\xA9\xA9\xA9\xAA\xAA\xAB\xAC\xAD\xAF\xB0\xB2\xB4\xB6\xB9\xBB\xBE\xC0\xC3\xC5\xC8\xCA\xCC\xCE\xD0\xD2\xD3\xD5\xD6\xD7\xD7\xD8\xD8\
+\xAF\xB0\xB0\xB0\xB1\xB2\xB3\xB4\xB5\xB7\xB8\xBA\xBD\xBF\xC1\xC4\xC6\xC9\xCB\xCE\xD0\xD2\xD4\xD6\xD8\xD9\xDB\xDC\xDC\xDD\xDD\xDE\
+\xB6\xB6\xB6\xB7\xB8\xB8\xB9\xBA\xBC\xBD\xBF\xC1\xC3\xC5\xC8\xCA\xCD\xCF\xD1\xD4\xD6\xD8\xDA\xDC\xDE\xDF\xE0\xE1\xE2\xE3\xE3\xE4\
+\xBC\xBC\xBC\xBD\xBD\xBE\xBF\xC0\xC1\xC3\xC5\xC6\xC9\xCB\xCD\xD0\xD2\xD5\xD7\xD9\xDB\xDD\xDF\xE1\xE3\xE4\xE6\xE7\xE7\xE8\xE8\xE9\
+\xC2\xC2\xC2\xC3\xC3\xC4\xC5\xC6\xC7\xC9\xCA\xCC\xCE\xD1\xD3\xD5\xD8\xDA\xDC\xDE\xE1\xE3\xE5\xE6\xE8\xEA\xEB\xEC\xED\xED\xEE\xEE\
+\xC7\xC7\xC7\xC8\xC8\xC9\xCA\xCB\xCC\xCD\xCF\xD1\xD3\xD5\xD8\xDA\xDC\xDF\xE1\xE3\xE5\xE7\xE9\xEB\xED\xEE\xEF\xF0\xF1\xF2\xF2\xF2\
+\xCB\xCB\xCB\xCC\xCC\xCD\xCE\xCF\xD0\xD2\xD3\xD5\xD7\xD9\xDC\xDE\xE0\xE3\xE5\xE7\xE9\xEB\xED\xEF\xF0\xF2\xF3\xF4\xF5\xF5\xF6\xF6\
+\xCE\xCE\xCF\xCF\xD0\xD0\xD1\xD2\xD4\xD5\xD7\xD8\xDA\xDD\xDF\xE1\xE3\xE6\xE8\xEA\xEC\xEE\xF0\xF2\xF3\xF5\xF6\xF7\xF8\xF8\xF9\xF9\
+\xD1\xD1\xD1\xD2\xD2\xD3\xD4\xD5\xD6\xD7\xD9\xDB\xDD\xDF\xE1\xE3\xE6\xE8\xEA\xEC\xEF\xF0\xF2\xF4\xF6\xF7\xF8\xF9\xFA\xFB\xFB\xFB\
+\xD3\xD3\xD3\xD3\xD4\xD4\xD5\xD6\xD8\xD9\xDB\xDC\xDE\xE1\xE3\xE5\xE7\xEA\xEC\xEE\xF0\xF2\xF4\xF5\xF7\xF9\xFA\xFB\xFC\xFC\xFD\xFD\
+\xD4\xD4\xD5\xD5\xD5\xD6\xD7\xD8\xD9\xDB\xDC\xDE\xE0\xE2\xE4\xE7\xE9\xEB\xED\xEF\xF2\xF3\xF5\xF7\xF9\xFA\xFB\xFC\xFD\xFE\xFE\xFE\
+\xD5\xD5\xD5\xD6\xD6\xD7\xD8\xD9\xDA\xDB\xDD\xDF\xE1\xE3\xE5\xE7\xEA\xEC\xEE\xF0\xF2\xF4\xF6\xF8\xF9\xFB\xFC\xFD\xFE\xFE\xFF\xFF";
+
 pub struct Ppu {
     pub vram: Vec<u8>,       // 16384 bytes: [0..8192] = bank 0, [8192..16384] = bank 1
     pub oam: [u8; 160],
     pub vbk: u8,             // VRAM bank (0 or 1)
+    pub vram_bank_off: usize,// Cached 0 or 8192
 
     // LCD control & status registers
     pub lcdc: u8,            // $FF40
@@ -44,11 +87,13 @@ pub struct Ppu {
     pub wy: u8,              // $FF4A
     pub wx: u8,              // $FF4B
 
-    // CGB color palette RAM
+    // CGB color palette RAM + pre-decoded hardware-corrected RGBA caches
     pub bcps: u8,            // $FF68
     pub ocps: u8,            // $FF6A
     pub bg_cram: [u8; 64],   // 8 palettes x 4 colors x 2 bytes (RGB555 little-endian)
     pub obj_cram: [u8; 64],  // 8 palettes x 4 colors x 2 bytes (RGB555 little-endian)
+    pub bg_pal_rgba: [u32; 32],
+    pub obj_pal_rgba: [u32; 32],
     pub cgb_mode: bool,
 
     // Timing state
@@ -64,15 +109,14 @@ pub struct Ppu {
     pub frame_complete: bool,
 }
 
-fn cgb_rgb555_to_rgba(lo: u8, hi: u8) -> u32 {
+pub fn cgb_rgb555_to_rgba(lo: u8, hi: u8) -> u32 {
     let raw = (lo as u16) | ((hi as u16) << 8);
-    let r5 = (raw & 0x1F) as u32;
-    let g5 = ((raw >> 5) & 0x1F) as u32;
-    let b5 = ((raw >> 10) & 0x1F) as u32;
-    // Vivid 5->8 bit expansion
-    let r8 = (r5 << 3) | (r5 >> 2);
-    let g8 = (g5 << 3) | (g5 >> 2);
-    let b8 = (b5 << 3) | (b5 >> 2);
+    let r5 = (raw & 0x1F) as usize;
+    let g5 = ((raw >> 5) & 0x1F) as usize;
+    let b5 = ((raw >> 10) & 0x1F) as usize;
+    let r8 = CGB_CURVE[r5] as u32;
+    let g8 = CGB_GREEN_MIX[(g5 << 5) | b5] as u32;
+    let b8 = CGB_CURVE[b5] as u32;
     (r8 << 24) | (g8 << 16) | (b8 << 8) | 0xFF
 }
 
@@ -81,10 +125,10 @@ impl Ppu {
         let mut vram = Vec::with_capacity(16384);
         vram.resize(16384, 0u8);
         let mut frame = Vec::with_capacity(SCREEN_PIXELS);
-        frame.resize(SCREEN_PIXELS, 0xF8F8F0FF);
+        frame.resize(SCREEN_PIXELS, 0xFFFFFFFF);
         let mut front_frame = Vec::with_capacity(SCREEN_PIXELS);
-        front_frame.resize(SCREEN_PIXELS, 0xF8F8F0FF);
-        // Initialize CGB BG palette RAM to white (0x7FFF) like real CGB boot ROM
+        front_frame.resize(SCREEN_PIXELS, 0xFFFFFFFF);
+        // Initialize CGB BG/OBJ palette RAM to white (0x7FFF) like real CGB boot ROM
         let mut bg_cram = [0u8; 64];
         let mut idx = 0usize;
         while idx < 64 {
@@ -92,10 +136,12 @@ impl Ppu {
             bg_cram[idx + 1] = 0x7F;
             idx += 2;
         }
+        let white_rgba = cgb_rgb555_to_rgba(0xFF, 0x7F);
         Ppu {
             vram,
             oam: [0u8; 160],
             vbk: 0,
+            vram_bank_off: 0,
             lcdc: 0x91,
             stat: 0x81,
             scy: 0,
@@ -111,6 +157,8 @@ impl Ppu {
             ocps: 0,
             bg_cram,
             obj_cram: [0xFFu8; 64],
+            bg_pal_rgba: [white_rgba; 32],
+            obj_pal_rgba: [white_rgba; 32],
             cgb_mode,
             dot: 0,
             mode: 2,
@@ -124,21 +172,11 @@ impl Ppu {
     }
 
     pub fn read_vram(&self, addr: u16) -> u8 {
-        let bank_off = if self.cgb_mode && (self.vbk & 1) != 0 {
-            8192usize
-        } else {
-            0usize
-        };
-        self.vram[bank_off + ((addr - 0x8000) as usize)]
+        self.vram[self.vram_bank_off + ((addr - 0x8000) as usize)]
     }
 
     pub fn write_vram(&mut self, addr: u16, val: u8) {
-        let bank_off = if self.cgb_mode && (self.vbk & 1) != 0 {
-            8192usize
-        } else {
-            0usize
-        };
-        self.vram[bank_off + ((addr - 0x8000) as usize)] = val;
+        self.vram[self.vram_bank_off + ((addr - 0x8000) as usize)] = val;
     }
 
     pub fn read_oam(&self, addr: u16) -> u8 {
@@ -224,12 +262,16 @@ impl Ppu {
             0xFF4F => {
                 if self.cgb_mode {
                     self.vbk = val & 1;
+                    self.vram_bank_off = if self.vbk != 0 { 8192usize } else { 0usize };
                 }
             }
             0xFF68 => self.bcps = val & 0xBF,
             0xFF69 => {
                 let idx = (self.bcps & 0x3F) as usize;
                 self.bg_cram[idx] = val;
+                let pair = idx & !1usize;
+                self.bg_pal_rgba[pair >> 1] =
+                    cgb_rgb555_to_rgba(self.bg_cram[pair], self.bg_cram[pair + 1]);
                 if (self.bcps & 0x80) != 0 {
                     let next = (self.bcps.wrapping_add(1)) & 0x3F;
                     self.bcps = 0x80 | next;
@@ -239,6 +281,9 @@ impl Ppu {
             0xFF6B => {
                 let idx = (self.ocps & 0x3F) as usize;
                 self.obj_cram[idx] = val;
+                let pair = idx & !1usize;
+                self.obj_pal_rgba[pair >> 1] =
+                    cgb_rgb555_to_rgba(self.obj_cram[pair], self.obj_cram[pair + 1]);
                 if (self.ocps & 0x80) != 0 {
                     let next = (self.ocps.wrapping_add(1)) & 0x3F;
                     self.ocps = 0x80 | next;
@@ -338,8 +383,7 @@ impl Ppu {
 
     fn bg_color(&self, palette_idx: u8, color_id: u8) -> u32 {
         if self.cgb_mode {
-            let off = ((palette_idx as usize) * 8) + ((color_id as usize) * 2);
-            cgb_rgb555_to_rgba(self.bg_cram[off], self.bg_cram[off + 1])
+            self.bg_pal_rgba[((palette_idx as usize) << 2) | (color_id as usize)]
         } else {
             let shade = (self.bgp >> (color_id * 2)) & 3;
             DMG_SHADES[shade as usize]
@@ -348,8 +392,7 @@ impl Ppu {
 
     fn obj_color(&self, cgb_pal: u8, dmg_pal_reg: u8, color_id: u8) -> u32 {
         if self.cgb_mode {
-            let off = ((cgb_pal as usize) * 8) + ((color_id as usize) * 2);
-            cgb_rgb555_to_rgba(self.obj_cram[off], self.obj_cram[off + 1])
+            self.obj_pal_rgba[((cgb_pal as usize) << 2) | (color_id as usize)]
         } else {
             let shade = (dmg_pal_reg >> (color_id * 2)) & 3;
             DMG_SHADES[shade as usize]
@@ -374,78 +417,132 @@ impl Ppu {
         }
         let win_active_line = win_enable && self.window_wy_triggered && self.wx <= 166;
         let win_start_x = (self.wx as i32) - 7;
+        let bg_end_x = if win_active_line {
+            if win_start_x <= 0 {
+                0usize
+            } else if win_start_x >= SCREEN_W as i32 {
+                SCREEN_W
+            } else {
+                win_start_x as usize
+            }
+        } else {
+            SCREEN_W
+        };
 
         let bg_map_base: usize = if (self.lcdc & 0x08) != 0 { 0x1C00 } else { 0x1800 };
         let win_map_base: usize = if (self.lcdc & 0x40) != 0 { 0x1C00 } else { 0x1800 };
+        let dmg_bg_lut = [
+            DMG_SHADES[(self.bgp & 3) as usize],
+            DMG_SHADES[((self.bgp >> 2) & 3) as usize],
+            DMG_SHADES[((self.bgp >> 4) & 3) as usize],
+            DMG_SHADES[((self.bgp >> 6) & 3) as usize],
+        ];
 
-        let mut drew_window = false;
-        let mut x = 0usize;
-        while x < SCREEN_W {
-            let in_window = win_active_line && (x as i32) >= win_start_x;
-            if !self.cgb_mode && !bg_master_enable {
+        // 1. Tile-batched BG span `[0..bg_end_x)` (fetches tile + attrs ONCE per 8-pixel tile!)
+        if !self.cgb_mode && !bg_master_enable {
+            let mut x = 0usize;
+            while x < SCREEN_W {
                 self.frame[row_base + x] = DMG_SHADES[0];
-                bg_color_ids[x] = 0;
-                bg_priorities[x] = false;
                 x += 1;
-                continue;
+            }
+        } else {
+            let bg_py = self.ly.wrapping_add(self.scy);
+            let bg_tile_row_off = bg_map_base + ((bg_py >> 3) as usize) * 32;
+            let bg_fine_y_norm = bg_py & 7;
+            let mut x = 0usize;
+            while x < bg_end_x {
+                let px = (x as u8).wrapping_add(self.scx);
+                let tile_col = (px >> 3) as usize;
+                let map_off = bg_tile_row_off + tile_col;
+                let tile_num = self.vram[map_off];
+                let attr = if self.cgb_mode { self.vram[8192 + map_off] } else { 0u8 };
+                let pal_base = ((attr & 0x07) as usize) << 2;
+                let tile_bank = if self.cgb_mode && (attr & 0x08) != 0 { 8192usize } else { 0usize };
+                let flip_x = self.cgb_mode && (attr & 0x20) != 0;
+                let flip_y = self.cgb_mode && (attr & 0x40) != 0;
+                let bg_prio = self.cgb_mode && (attr & 0x80) != 0;
+                let fine_y = if flip_y { 7 - bg_fine_y_norm } else { bg_fine_y_norm };
+                let tile_addr = if unsigned_tiles {
+                    (tile_num as usize) * 16
+                } else {
+                    (0x1000i32 + ((tile_num as i8) as i32) * 16) as usize
+                };
+                let row_ptr = tile_bank + tile_addr + (fine_y as usize) * 2;
+                let b0 = self.vram[row_ptr];
+                let b1 = self.vram[row_ptr + 1];
+
+                let start_fine = (px & 7) as usize;
+                let max_in_tile = 8 - start_fine;
+                let rem_span = bg_end_x - x;
+                let count = if max_in_tile < rem_span { max_in_tile } else { rem_span };
+                let mut k = 0usize;
+                while k < count {
+                    let fx = start_fine + k;
+                    let shift = if flip_x { fx } else { 7 - fx };
+                    let cid = (((b0 >> shift) & 1) | (((b1 >> shift) & 1) << 1)) as usize;
+                    let dst_x = x + k;
+                    bg_color_ids[dst_x] = cid as u8;
+                    bg_priorities[dst_x] = bg_prio;
+                    self.frame[row_base + dst_x] = if self.cgb_mode {
+                        self.bg_pal_rgba[pal_base | cid]
+                    } else {
+                        dmg_bg_lut[cid]
+                    };
+                    k += 1;
+                }
+                x += count;
             }
 
-            let map_base;
-            let px;
-            let py;
-            if in_window {
-                drew_window = true;
-                map_base = win_map_base;
-                px = ((x as i32) - win_start_x) as u8;
-                py = self.window_line;
-            } else {
-                map_base = bg_map_base;
-                px = (x as u8).wrapping_add(self.scx);
-                py = self.ly.wrapping_add(self.scy);
+            // 2. Tile-batched Window span `[bg_end_x..SCREEN_W)`
+            if bg_end_x < SCREEN_W {
+                let win_py = self.window_line;
+                let win_tile_row_off = win_map_base + ((win_py >> 3) as usize) * 32;
+                let win_fine_y_norm = win_py & 7;
+                let mut wx_pos = bg_end_x;
+                while wx_pos < SCREEN_W {
+                    let px = ((wx_pos as i32) - win_start_x) as u8;
+                    let tile_col = (px >> 3) as usize;
+                    let map_off = win_tile_row_off + tile_col;
+                    let tile_num = self.vram[map_off];
+                    let attr = if self.cgb_mode { self.vram[8192 + map_off] } else { 0u8 };
+                    let pal_base = ((attr & 0x07) as usize) << 2;
+                    let tile_bank = if self.cgb_mode && (attr & 0x08) != 0 { 8192usize } else { 0usize };
+                    let flip_x = self.cgb_mode && (attr & 0x20) != 0;
+                    let flip_y = self.cgb_mode && (attr & 0x40) != 0;
+                    let bg_prio = self.cgb_mode && (attr & 0x80) != 0;
+                    let fine_y = if flip_y { 7 - win_fine_y_norm } else { win_fine_y_norm };
+                    let tile_addr = if unsigned_tiles {
+                        (tile_num as usize) * 16
+                    } else {
+                        (0x1000i32 + ((tile_num as i8) as i32) * 16) as usize
+                    };
+                    let row_ptr = tile_bank + tile_addr + (fine_y as usize) * 2;
+                    let b0 = self.vram[row_ptr];
+                    let b1 = self.vram[row_ptr + 1];
+
+                    let start_fine = (px & 7) as usize;
+                    let max_in_tile = 8 - start_fine;
+                    let rem_span = SCREEN_W - wx_pos;
+                    let count = if max_in_tile < rem_span { max_in_tile } else { rem_span };
+                    let mut k = 0usize;
+                    while k < count {
+                        let fx = start_fine + k;
+                        let shift = if flip_x { fx } else { 7 - fx };
+                        let cid = (((b0 >> shift) & 1) | (((b1 >> shift) & 1) << 1)) as usize;
+                        let dst_x = wx_pos + k;
+                        bg_color_ids[dst_x] = cid as u8;
+                        bg_priorities[dst_x] = bg_prio;
+                        self.frame[row_base + dst_x] = if self.cgb_mode {
+                            self.bg_pal_rgba[pal_base | cid]
+                        } else {
+                            dmg_bg_lut[cid]
+                        };
+                        k += 1;
+                    }
+                    wx_pos += count;
+                }
+                self.window_line = self.window_line.wrapping_add(1);
             }
-
-            let tile_col = (px >> 3) as usize;
-            let tile_row = (py >> 3) as usize;
-            let map_off = map_base + tile_row * 32 + tile_col;
-            let tile_num = self.vram[map_off];
-            let attr = if self.cgb_mode {
-                self.vram[8192 + map_off]
-            } else {
-                0u8
-            };
-
-            let pal_idx = attr & 0x07;
-            let tile_bank = if self.cgb_mode && (attr & 0x08) != 0 {
-                8192usize
-            } else {
-                0usize
-            };
-            let flip_x = self.cgb_mode && (attr & 0x20) != 0;
-            let flip_y = self.cgb_mode && (attr & 0x40) != 0;
-            let bg_prio = self.cgb_mode && (attr & 0x80) != 0;
-
-            let fine_x = if flip_x { 7 - (px & 7) } else { px & 7 };
-            let fine_y = if flip_y { 7 - (py & 7) } else { py & 7 };
-
-            let tile_addr = if unsigned_tiles {
-                (tile_num as usize) * 16
-            } else {
-                (0x1000i32 + ((tile_num as i8) as i32) * 16) as usize
-            };
-
-            let b0 = self.vram[tile_bank + tile_addr + (fine_y as usize) * 2];
-            let b1 = self.vram[tile_bank + tile_addr + (fine_y as usize) * 2 + 1];
-            let shift = 7 - fine_x;
-            let color_id = ((b0 >> shift) & 1) | (((b1 >> shift) & 1) << 1);
-
-            bg_color_ids[x] = color_id;
-            bg_priorities[x] = bg_prio;
-            self.frame[row_base + x] = self.bg_color(pal_idx, color_id);
-            x += 1;
-        }
-
-        if drew_window {
-            self.window_line = self.window_line.wrapping_add(1);
         }
 
         // Sprites (OBJ)
