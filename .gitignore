@@ -12,3 +12,8 @@ __pycache__/
 *.n64
 *.wad
 *.pem
+*.gb
+*.gbc
+*.sav
+*.ppm
+*.wav

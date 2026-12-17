@@ -1,153 +1,212 @@
+// Keyboard (USB HID) and Gamepad 0 input abstraction for GamePKG 0.4.x.
+//
+// Hotkeys:
+//   ` (backtick, HID 0x35) -> toggle stats overlay
+//   Alt + Enter            -> toggle fullscreen (Start suppressed while Alt held)
+//   Alt + F4               -> clean immediate exit
+//
+// Game Boy Controls:
+//   D-Pad  : Arrow keys / WASD / Gamepad D-Pad & Left Stick
+//   A      : Z / C / J / Gamepad A (bit 12)
+//   B      : X / V / K / Space / Gamepad B (bit 13)
+//   Start  : Enter (without Alt) / Gamepad Start (bit 4)
+//   Select : Backspace / Right Shift / Tab / Gamepad Select (bit 5)
+
 use crate::gamepkg;
+use crate::gb;
 
-// Game Boy button abstraction over native-service keyboard and controller
-// events. Physical key codes are USB HID usages, not SDL scancodes.
+pub const HID_A: u32 = 0x04;
+pub const HID_C: u32 = 0x06;
+pub const HID_D: u32 = 0x07;
+pub const HID_J: u32 = 0x0D;
+pub const HID_K: u32 = 0x0E;
+pub const HID_S: u32 = 0x16;
+pub const HID_V: u32 = 0x19;
+pub const HID_W: u32 = 0x1A;
+pub const HID_X: u32 = 0x1B;
+pub const HID_Z: u32 = 0x1D;
 
-pub const GB_A: u8 = 1;
-pub const GB_B: u8 = 2;
-pub const GB_SELECT: u8 = 4;
-pub const GB_START: u8 = 8;
-pub const GB_RIGHT: u8 = 16;
-pub const GB_LEFT: u8 = 32;
-pub const GB_UP: u8 = 64;
-pub const GB_DOWN: u8 = 128;
+pub const HID_ENTER: u32 = 0x28;
+pub const HID_BACKSPACE: u32 = 0x2A;
+pub const HID_TAB: u32 = 0x2B;
+pub const HID_SPACE: u32 = 0x2C;
+pub const HID_BACKQUOTE: u32 = 0x35;
+pub const HID_F4: u32 = 0x3D;
 
-pub const KEY_BACKQUOTE: u32 = 53;
-pub const KEY_ALT_LEFT: u32 = 226;
-pub const KEY_ALT_RIGHT: u32 = 230;
-pub const KEY_ENTER: u32 = 40;
-pub const KEY_F4: u32 = 61;
+pub const HID_RIGHT: u32 = 0x4F;
+pub const HID_LEFT: u32 = 0x50;
+pub const HID_DOWN: u32 = 0x51;
+pub const HID_UP: u32 = 0x52;
+pub const HID_KP_ENTER: u32 = 0x58;
 
-pub struct Pad {
+pub const HID_LEFT_ALT: u32 = 0xE2;
+pub const HID_RIGHT_SHIFT: u32 = 0xE5;
+pub const HID_RIGHT_ALT: u32 = 0xE6;
+
+pub const STICK_DEAD_ZONE: i16 = 10500;
+
+pub struct InputState {
+    pub keys: [bool; 512],
+    pub left_alt: bool,
+    pub right_alt: bool,
+}
+
+pub struct InputSample {
     pub held: u8,
     pub toggle_stats: bool,
     pub toggle_fullscreen: bool,
-    pub close_request: bool,
+    pub quit_now: bool,
 }
 
-pub fn sample(keyboard: &mut [bool; 512]) -> Pad {
-    let mut held = 0u8;
-    let mut toggle_stats = false;
-    let mut fullscreen_request = false;
-    let mut close_request = false;
-    let mut alt = false;
-
-    let events = match gamepkg::input_events() {
-        Ok(value) => value,
-        Err(_) => Vec::new(),
-    };
-    let mut index = 0usize;
-    while index < events.len() {
-        let event = events[index];
-        if event.kind == 0 {
-            let mut slot = 0usize;
-            while slot < 512 {
-                keyboard[slot] = false;
-                slot += 1;
-            }
-            held = 0;
-            alt = false;
+impl InputState {
+    pub const fn new() -> InputState {
+        InputState {
+            keys: [false; 512],
+            left_alt: false,
+            right_alt: false,
         }
-        if event.kind == 1 || event.kind == 2 {
-            if event.code < 512 {
-                keyboard[event.code as usize] = event.kind == 1;
-            }
-            if event.kind == 1 {
-                if event.code == KEY_BACKQUOTE {
-                    toggle_stats = true;
+    }
+
+    pub fn alt_held(&self) -> bool {
+        self.left_alt || self.right_alt
+    }
+
+    pub fn clear_all(&mut self) {
+        let mut i = 0usize;
+        while i < 512 {
+            self.keys[i] = false;
+            i += 1;
+        }
+        self.left_alt = false;
+        self.right_alt = false;
+    }
+
+    pub fn sample(&mut self) -> InputSample {
+        let mut want_stats = false;
+        let mut want_fullscreen = false;
+        let mut want_quit = false;
+
+        if let Ok(events) = gamepkg::input_events() {
+            let mut idx = 0usize;
+            while idx < events.len() {
+                let ev = events[idx];
+                if ev.kind == 0 {
+                    self.clear_all();
+                } else if ev.kind == 1 || ev.kind == 2 {
+                    let down = ev.kind == 1;
+                    if ev.code == HID_LEFT_ALT {
+                        self.left_alt = down;
+                    } else if ev.code == HID_RIGHT_ALT {
+                        self.right_alt = down;
+                    }
+                    if down {
+                        if ev.code == HID_BACKQUOTE {
+                            want_stats = true;
+                        } else if ev.code == HID_F4 && self.alt_held() {
+                            want_quit = true;
+                        } else if (ev.code == HID_ENTER || ev.code == HID_KP_ENTER)
+                            && self.alt_held()
+                        {
+                            want_fullscreen = true;
+                        } else if (ev.code as usize) < 512 {
+                            self.keys[ev.code as usize] = true;
+                        }
+                    } else if (ev.code as usize) < 512 {
+                        self.keys[ev.code as usize] = false;
+                    }
                 }
-                if event.code == KEY_ALT_LEFT || event.code == KEY_ALT_RIGHT {
-                    alt = true;
-                }
-                if alt && event.code == KEY_ENTER {
-                    fullscreen_request = true;
-                }
-                if alt && event.code == KEY_F4 {
-                    close_request = true;
-                }
-            } else if event.code == KEY_ALT_LEFT || event.code == KEY_ALT_RIGHT {
-                alt = false;
+                idx += 1;
             }
         }
-        index += 1;
-    }
 
-    let mut code = 0usize;
-    while code < 512 {
-        if keyboard[code] {
-            held |= map_key(code as u32);
-        }
-        code += 1;
-    }
+        let mut held = self.keyboard_gb_mask();
 
-    match gamepkg::gamepad(0) {
-        Ok(value) => {
-            if value.device != 0 {
-                held |= gamepad_bits(&value);
+        if let Ok(pad) = gamepkg::gamepad(0) {
+            if pad.device != 0 {
+                held |= gamepad_gb_mask(&pad);
             }
         }
-        Err(_) => {}
+
+        InputSample {
+            held,
+            toggle_stats: want_stats,
+            toggle_fullscreen: want_fullscreen,
+            quit_now: want_quit,
+        }
     }
 
-    Pad {
-        held: held,
-        toggle_stats: toggle_stats,
-        toggle_fullscreen: fullscreen_request,
-        close_request: close_request,
-    }
-}
-
-fn map_key(code: u32) -> u8 {
-    let mut value = 0u8;
-    if code == 80 || code == 4 {
-        value |= GB_LEFT;
-    }
-    if code == 79 || code == 7 {
-        value |= GB_RIGHT;
-    }
-    if code == 82 || code == 26 {
-        value |= GB_UP;
-    }
-    if code == 81 || code == 22 {
-        value |= GB_DOWN;
-    }
-    if code == 44 || code == 27 {
-        value |= GB_B;
-    }
-    if code == 6 {
-        value |= GB_A;
-    }
-    if code == 40 {
-        value |= GB_START;
-    }
-    if code == 43 {
-        value |= GB_SELECT;
-    }
-    value
-}
-
-fn bit(enabled: bool, mask: u8) -> u8 {
-    if enabled {
+    pub fn keyboard_gb_mask(&self) -> u8 {
+        let mut mask = 0u8;
+        if self.keys[HID_LEFT as usize] || self.keys[HID_A as usize] {
+            mask |= gb::BTN_LEFT;
+        }
+        if self.keys[HID_RIGHT as usize] || self.keys[HID_D as usize] {
+            mask |= gb::BTN_RIGHT;
+        }
+        if self.keys[HID_UP as usize] || self.keys[HID_W as usize] {
+            mask |= gb::BTN_UP;
+        }
+        if self.keys[HID_DOWN as usize] || self.keys[HID_S as usize] {
+            mask |= gb::BTN_DOWN;
+        }
+        if self.keys[HID_Z as usize]
+            || self.keys[HID_C as usize]
+            || self.keys[HID_J as usize]
+        {
+            mask |= gb::BTN_A;
+        }
+        if self.keys[HID_X as usize]
+            || self.keys[HID_V as usize]
+            || self.keys[HID_K as usize]
+            || self.keys[HID_SPACE as usize]
+        {
+            mask |= gb::BTN_B;
+        }
+        if !self.alt_held()
+            && (self.keys[HID_ENTER as usize] || self.keys[HID_KP_ENTER as usize])
+        {
+            mask |= gb::BTN_START;
+        }
+        if self.keys[HID_BACKSPACE as usize]
+            || self.keys[HID_RIGHT_SHIFT as usize]
+            || self.keys[HID_TAB as usize]
+        {
+            mask |= gb::BTN_SELECT;
+        }
         mask
-    } else {
-        0
     }
 }
 
-fn gamepad_bits(pad: &gamepkg::Gamepad) -> u8 {
-    let mut value = 0u8;
-    let buttons = pad.buttons;
-    value |= bit(buttons & 4 != 0 || pad.left_x < -10500, GB_LEFT);
-    value |= bit(buttons & 8 != 0 || pad.left_x > 10500, GB_RIGHT);
-    value |= bit(buttons & 1 != 0 || pad.left_y > 10500, GB_UP);
-    value |= bit(buttons & 2 != 0 || pad.left_y < -10500, GB_DOWN);
-    value |= bit(buttons & 0x10 != 0, GB_B);
-    value |= bit(buttons & 0x20 != 0 || buttons & 0x1000 != 0, GB_A);
-    value |= bit(buttons & 0x40 != 0 || buttons & 0x2000 != 0, GB_START);
-    value |= bit(buttons & 0x80 != 0 || buttons & 0x8000 != 0, GB_SELECT);
-    value
-}
-
-pub fn pressed(current: u8, previous: u8) -> u8 {
-    current & (!previous)
+// GamePKG 0.4.x raw gamepad button layout (op 41):
+//   bit 0: D-pad Up, bit 1: Down, bit 2: Left, bit 3: Right
+//   bit 4: START, bit 5: SELECT
+//   bit 12: A, bit 13: B, bit 14: Y, bit 15: X
+pub fn gamepad_gb_mask(pad: &gamepkg::Gamepad) -> u8 {
+    let mut mask = 0u8;
+    let b = pad.buttons;
+    if (b & 1) != 0 || pad.left_y > STICK_DEAD_ZONE {
+        mask |= gb::BTN_UP;
+    }
+    if (b & 2) != 0 || pad.left_y < -STICK_DEAD_ZONE {
+        mask |= gb::BTN_DOWN;
+    }
+    if (b & 4) != 0 || pad.left_x < -STICK_DEAD_ZONE {
+        mask |= gb::BTN_LEFT;
+    }
+    if (b & 8) != 0 || pad.left_x > STICK_DEAD_ZONE {
+        mask |= gb::BTN_RIGHT;
+    }
+    if (b & (1 << 12)) != 0 || (b & (1 << 15)) != 0 {
+        mask |= gb::BTN_A;
+    }
+    if (b & (1 << 13)) != 0 || (b & (1 << 14)) != 0 {
+        mask |= gb::BTN_B;
+    }
+    if (b & (1 << 4)) != 0 {
+        mask |= gb::BTN_START;
+    }
+    if (b & (1 << 5)) != 0 {
+        mask |= gb::BTN_SELECT;
+    }
+    mask
 }
